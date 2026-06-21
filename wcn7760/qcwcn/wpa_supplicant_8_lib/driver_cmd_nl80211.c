@@ -186,6 +186,7 @@
 #define OPM_MODE_DISABLE         0
 #define OPM_MODE_ENABLE          1
 #define OPM_MODE_USER_DEFINED    2
+#define OPM_MODE_LATENCY_BASED   3
 
 #define HEXA_0X_STR             "0x"
 #define HEXA_0X_STR_LENGTH       2
@@ -2763,7 +2764,7 @@ static const char *twt_status_to_string(enum qca_wlan_vendor_twt_status status)
  * This function will identify a TWT operation and
  * return one of the values in enum qca_wlan_twt_operation.
  *
- * Return: A valid TWT operation if found, or error if not found
+ * Return: A valid TWT opertion if found, or error if not found
  *
  */
 static int check_for_twt_cmd(char *cmd)
@@ -2975,7 +2976,7 @@ static int check_cmd_input(char *cmd_string)
  *
  * This function parses the TWT setup command and populates twt_setup_params.
  *
- * Return: 0 on success, error if invalid params are found
+ * Return: 0 on successs, error if invalid params are found
  *
  */
 static
@@ -3424,7 +3425,7 @@ fail:
  *
  * This function parses the TWT resume command and populates resume_params.
  *
- * Return: 0 on success, error if invalid params are found
+ * Return: 0 on successs, error if invalid params are found
  *
  */
 static
@@ -4373,7 +4374,7 @@ static int wpa_get_twt_setup_resp_val(struct nlattr **tb2, char *buf,
 
 /**
  * unpack_twt_get_params_nlmsg()- unpacks and prints the twt get_param
- * response received from driver synchronously for twt_session_get_params.
+ * response recieved from driver synchronously for twt_session_get_params.
  *
  * @Param tb: vendor nl data
  * @Param buf: stores the response
@@ -4425,7 +4426,7 @@ unpack_twt_get_params_nlmsg(struct nlattr **tb, char *buf, int buf_len)
 
 /**
  * wpa_get_twt_stats_resp_val()- parse twt get_stats response
- * received from driver synchronously for twt_session_get_stats.
+ * recieved from driver synchronously for twt_session_get_stats.
  *
  * @Param tb: vendor nl data
  * @Param buf: stores the response
@@ -4587,7 +4588,7 @@ static int wpa_get_twt_stats_resp_val(struct nlattr **tb2, char *buf,
 
 /**
  * unpack_twt_get_stats_nlmsg()- unpacks and prints the twt get_stats
- * response received from driver synchronously for twt_session_get_stats.
+ * response recieved from driver synchronously for twt_session_get_stats.
  *
  * @Param tb: vendor nl data
  * @Param buf: stores the response
@@ -4673,7 +4674,7 @@ static int wpa_get_twt_capabilities_resp_val(struct nlattr **tb2, char *buf,
 
 /**
  * unpack_twt_get_capab_nlmsg()- unpacks and prints the twt get capabilities
- * response received from driver synchronously for TWT_GET_CAP command.
+ * response recieved from driver synchronously for TWT_GET_CAP command.
  * The response is printed in below hex-format:
  * 0xHIGHLOW
  * HIGH: Self capabilities
@@ -4717,7 +4718,7 @@ unpack_twt_get_capab_nlmsg(struct nlattr **tb, char *buf, int buf_len)
 }
 
 /**
- * unpack_twt_setup_nlmsg()- unpacks twt_session_setup response received
+ * unpack_twt_setup_nlmsg()- unpacks twt_session_setup response recieved
  * The response is printed in below format:
  * CTRL-EVENT-TWT SETUP dialog_id <dialog_id> status <status> ..
  *
@@ -5048,7 +5049,7 @@ err_msg:
 }
 
 /**
- * unpack_twt_terminate_event()- unpacks twt_session_terminate response received
+ * unpack_twt_terminate_event()- unpacks twt_session_terminate response recieved
  * The response is printed in below format:
  * CTRL-EVENT-TWT TERMINATE dialog_id <dialog_id> status <status>
  *
@@ -5116,7 +5117,7 @@ int unpack_twt_terminate_event(struct nlattr **tb, char *buf, int buf_len)
 }
 
 /**
- * unpack_twt_suspend_event()- unpacks twt_session_pause response received
+ * unpack_twt_suspend_event()- unpacks twt_session_pause response recieved
  * The response is printed in below format:
  * CTRL-EVENT-TWT PAUSE dialog_id <dialog_id> status <status>
  *
@@ -5184,7 +5185,7 @@ int unpack_twt_suspend_event(struct nlattr **tb, char *buf, int buf_len)
 }
 
 /**
- * unpack_twt_resume_event()- unpacks twt_session_resume response received
+ * unpack_twt_resume_event()- unpacks twt_session_resume response recieved
  * The response is printed in below format:
  * CTRL-EVENT-TWT RESUME dialog_id <dialog_id> status <status>
  *
@@ -5252,7 +5253,7 @@ int unpack_twt_resume_event(struct nlattr **tb, char *buf, int buf_len)
 }
 
 /**
- * unpack_twt_notify_event()- prints the twt notify response received from driver
+ * unpack_twt_notify_event()- prints the twt notify response recieved from driver
  * asynchronously for QCA_WLAN_TWT_SETUP_READY_NOTIFY event.
  * The response is printed in below format:
  * CTRL-EVENT-TWT NOTIFY
@@ -5279,7 +5280,7 @@ int unpack_twt_notify_event(struct nlattr **tb, char *buf, int buf_len)
 
 /**
  * wpa_driver_twt_async_resp_handler()- handler for asynchronous twt vendor event
- * received from the driver.
+ * recieved from the driver.
  *
  * @Param drv- wpa_driver_nl80211_data
  * @Param vendor_id- vendor id for vendor specific command
@@ -5736,8 +5737,7 @@ int wpa_driver_cmd_send_peer_flush_queue_config(struct i802_bss *bss, char *cmd)
 static int wpa_driver_check_for_tsf_cmd(char *cmd, enum qca_tsf_cmd *tsf_cmd, u32 *interval)
 {
 	int ret;
-	if (os_strlen(cmd) == 7 &&
-	    os_strncasecmp(cmd, "TSF_GET", 7) == 0) {
+	if (os_strncasecmp(cmd, "TSF_GET", 7) == 0) {
 		*tsf_cmd = QCA_TSF_GET;
 		cmd += 7;
 	} else if (os_strncasecmp(cmd, "TSF_SYNC_START", 14) == 0) {
@@ -5754,10 +5754,15 @@ static int wpa_driver_check_for_tsf_cmd(char *cmd, enum qca_tsf_cmd *tsf_cmd, u3
 				return -EINVAL;
 			}
 		}
-	} else if (os_strlen(cmd) == 13 &&
-		   os_strncasecmp(cmd, "TSF_SYNC_STOP", 13) == 0) {
+	} else if (os_strncasecmp(cmd, "TSF_SYNC_STOP", 13) == 0) {
 		*tsf_cmd = QCA_TSF_SYNC_STOP;
 		cmd += 13;
+	} else if (os_strncasecmp(cmd, "TSF_CAPTURE", 11) == 0) {
+		*tsf_cmd = QCA_TSF_CAPTURE;
+		cmd += 11;
+	} else if (os_strncasecmp(cmd, "TSF_SYNC_GET", 12) == 0) {
+		*tsf_cmd = QCA_TSF_SYNC_GET;
+		cmd += 12;
 	} else
 		return -EINVAL;
 
@@ -5856,7 +5861,7 @@ static int wpa_driver_tsf_cmd(struct i802_bss *bss, char *cmd, char *buf, size_t
 		}
 	}
 	nla_nest_end(tsf_nlmsg, tsf_attr);
-	if (tsf_cmd == QCA_TSF_GET)
+	if ((tsf_cmd == QCA_TSF_GET) || (tsf_cmd == QCA_TSF_SYNC_GET))
 		ret = send_nlmsg((struct nl_sock *)drv->global->nl, tsf_nlmsg,
 				 response_handler, &info);
 	else
@@ -6594,7 +6599,8 @@ static int wpa_driver_set_ul_mu_cfg(struct i802_bss *bss, char *cmd)
 		ulmu = get_u8_from_string(cmd, &ret);
 		if (ret || ulmu > 1) {
 			wpa_printf(MSG_ERROR, "set_ul_mu_cfg: input error");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto fail;
 		}
 		if (ulmu)
 			val = QCA_UL_MU_ENABLE;
@@ -6668,6 +6674,8 @@ static uint8_t wpa_driver_convert_opm_mode(uint8_t opm_mode)
 		return QCA_WLAN_VENDOR_OPM_MODE_ENABLE;
 	case 2:
 		return QCA_WLAN_VENDOR_OPM_MODE_USER_DEFINED;
+	case 3:
+		return QCA_WLAN_VENDOR_OPM_MODE_LATENCY_BASED;
 	default:
 		return opm_mode;
 	}
@@ -6678,8 +6686,8 @@ static int wpa_driver_ps_config_cmd(struct i802_bss *bss, char *cmd)
 	struct wpa_driver_nl80211_data *drv;
 	struct nl_msg *nlmsg;
 	struct nlattr *attr;
-	u8 opm_mode;
-	u16 ps_ito, spec_wake;
+	u8 opm_mode, ps_opm_level;
+	u16 ps_ito, spec_wake, latency_tolerance;
 	int ret;
 
 	drv = bss->drv;
@@ -6691,6 +6699,11 @@ static int wpa_driver_ps_config_cmd(struct i802_bss *bss, char *cmd)
 	opm_mode = get_u8_from_string(cmd, &ret);
 	if (ret < 0) {
 		wpa_printf(MSG_ERROR, "ps_config: Invalid opm_mode");
+		return -EINVAL;
+	}
+	if (opm_mode > 3) {
+		wpa_printf(MSG_ERROR,
+			   "opm_mode must be within the range of 0 to 3");
 		return -EINVAL;
 	}
 
@@ -6714,6 +6727,40 @@ static int wpa_driver_ps_config_cmd(struct i802_bss *bss, char *cmd)
 		spec_wake = get_u16_from_string(cmd, &ret);
 		if (ret < 0) {
 			wpa_printf(MSG_ERROR, "Invalid spec_wake value");
+			return -EINVAL;
+		}
+	}
+
+	if (opm_mode == OPM_MODE_LATENCY_BASED) {
+		cmd = move_to_next_str(cmd);
+		if (*cmd == '\0') {
+			wpa_printf(MSG_ERROR, "ps_opm_level is missing in cmd");
+			return -EINVAL;
+		}
+		ps_opm_level = get_u8_from_string(cmd, &ret);
+		if (ret < 0) {
+			wpa_printf(MSG_ERROR, "Invalid ps_opm_level value");
+			return -EINVAL;
+		}
+		if ((ps_opm_level == 0) || (ps_opm_level > 5)) {
+			wpa_printf(MSG_ERROR,
+				   "Values of ps_opm_level above 5 & 0 are not supported");
+			return -EINVAL;
+		}
+		cmd = move_to_next_str(cmd);
+		if (*cmd == '\0') {
+			wpa_printf(MSG_ERROR,
+				   "latency_tolerance is missing in cmd");
+			return -EINVAL;
+		}
+		latency_tolerance = get_u16_from_string(cmd, &ret);
+		if (ret < 0) {
+			wpa_printf(MSG_ERROR, "Invalid latency_tolerance value");
+			return -EINVAL;
+		}
+		if ((latency_tolerance > 1000) || (latency_tolerance < 10)) {
+			wpa_printf(MSG_ERROR,
+				   "latency_tolerance must be within the range of 10 to 1000");
 			return -EINVAL;
 		}
 	}
@@ -6752,6 +6799,22 @@ static int wpa_driver_ps_config_cmd(struct i802_bss *bss, char *cmd)
 				spec_wake)) {
 			ret = -ENOMEM;
 			wpa_printf(MSG_ERROR, "Failed to put spec_wake value");
+			goto nlmsg_fail;
+		}
+	}
+
+	if (opm_mode == OPM_MODE_LATENCY_BASED) {
+		if (nla_put_u8(nlmsg, QCA_WLAN_VENDOR_ATTR_CONFIG_OPM_LEVEL,
+				ps_opm_level)) {
+			ret = -ENOMEM;
+			wpa_printf(MSG_ERROR, "Failed to put ps_opm level value");
+			goto nlmsg_fail;
+		}
+		if (nla_put_u16(nlmsg,
+				QCA_WLAN_VENDOR_ATTR_CONFIG_OPM_LATENCY_TOLERANCE,
+				latency_tolerance)) {
+			ret = -ENOMEM;
+			wpa_printf(MSG_ERROR, "Failed to put latency tolerance value");
 			goto nlmsg_fail;
 		}
 	}
@@ -7143,6 +7206,10 @@ int wpa_driver_nl80211_driver_cmd(void *priv, char *cmd, char *buf,
 	} else if (os_strncasecmp(cmd, "SPATIAL_REUSE ", 14) == 0) {
 		cmd += 14;
 		return wpa_driver_sr_cmd(priv, cmd, buf, buf_len);
+	} else if (os_strncasecmp(cmd, "OEM_DATA ", 9) == 0) {
+		/* DRIVER OEM_DATA xxx */
+		cmd += 9;
+		return wpa_driver_oem_data_cmd(priv, cmd, buf, buf_len);
 	} else if (os_strncasecmp(cmd, "SET_ELNABYPASS_MODE ", 20) == 0) {
 		cmd += 20;
 		return wpa_driver_set_elnabypass_cmd(priv, cmd, buf, buf_len);
@@ -7176,13 +7243,16 @@ int wpa_driver_nl80211_driver_cmd(void *priv, char *cmd, char *buf,
 		cmd += 17;
 		return wpa_driver_set_ul_mu_cfg(bss, cmd);
 	} else if (os_strncasecmp(cmd, "SET_PS_CONFIG ", 14) == 0) {
-		/* DRIVER SET_PS_CONFIG <opm_mode> <ps_ito> <spec_wake>
+		/* DRIVER SET_PS_CONFIG <opm_mode> <val1> <val2>
 		 * opm_mode  - Optimized power management Mode
-		 *     value 0 - Disable OPM
-		 *     value 1 - Enable OPM
-		 *     value 2 - User defined OPM
-		 * ps_ito    - Power save inactivity timeout
-		 * spec_wake - Speculative wake interval
+		 *   value 0 - Disable OPM (no power management)
+		 *   value 1 - Enable OPM (default power management)
+		 *   value 2 - User defined OPM
+		 *      val1 - Power save inactivity timeout (in ms)
+		 *      val2 - Speculative wake interval (in ms)
+		 *   value 3 - Latency based OPM
+		 *      val1 - Aggressiveness level (1-5, where 1 is most aggressive)
+		 *      val2 - Latency tolerance (30-200 ms)
 		 */
 		cmd += 14;
 		return wpa_driver_ps_config_cmd(bss, cmd);

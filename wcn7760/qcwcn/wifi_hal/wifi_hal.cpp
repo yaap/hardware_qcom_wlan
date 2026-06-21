@@ -419,6 +419,10 @@ static wifi_error wifi_get_capabilities(wifi_interface_handle handle)
     wifi_handle wifiHandle = getWifiHandle(handle);
     hal_info *info = getHalInfo(wifiHandle);
 
+    if (!info) {
+        ALOGE("%s: Interface info is NULL", __FUNCTION__);
+        return WIFI_ERROR_UNKNOWN;
+    }
     if (!(info->supported_feature_set & WIFI_FEATURE_GSCAN)) {
         ALOGV("%s: GSCAN is not supported by driver", __FUNCTION__);
         return WIFI_SUCCESS;
@@ -1183,6 +1187,8 @@ wifi_error init_wifi_vendor_hal_func_table(wifi_hal_fn *fn) {
     fn->wifi_get_supported_iface_concurrency_matrix =
                                 wifi_get_supported_iface_concurrency_matrix;
 #endif /* TARGET_SUPPORTS_WEARABLES */
+    fn->wifi_nan_suspend_request = nan_suspend_request;
+    fn->wifi_nan_resume_request = nan_resume_request;
     fn->wifi_nan_pairing_request = nan_pairing_request;
     fn->wifi_nan_pairing_indication_response = nan_pairing_indication_response;
     fn->wifi_nan_bootstrapping_request = nan_bootstrapping_request;
@@ -1198,6 +1204,12 @@ wifi_error init_wifi_vendor_hal_func_table(wifi_hal_fn *fn) {
     fn->wifi_twt_session_get_stats = wifi_twt_session_get_stats;
     fn->wifi_twt_session_setup = wifi_twt_session_setup;
     fn->wifi_twt_session_teardown = wifi_twt_session_teardown;
+    fn->wifi_enable_tx_power_limits = wifi_enable_tx_power_limits;
+    fn->wifi_twt_session_update = wifi_twt_session_update;
+    fn->wifi_twt_session_suspend = wifi_twt_session_suspend;
+    fn->wifi_twt_session_resume = wifi_twt_session_resume;
+    fn->wifi_enable_sta_channel_for_peer_network =
+                                wifi_enable_sta_channel_for_peer_network;
 
     return WIFI_SUCCESS;
 }
@@ -1215,6 +1227,7 @@ static void cld80211lib_cleanup(hal_info *info)
     exit_cld80211_recv(info->cldctx);
     cld80211_deinit(info->cldctx);
     info->cldctx = NULL;
+    info->user_sock = NULL;
 }
 
 static int wifi_get_iface_id(hal_info *info, const char *iface)
@@ -1312,7 +1325,7 @@ wifi_error wifi_initialize(wifi_handle *handle)
 
     info->nl80211_family_id = genl_ctrl_resolve(cmd_sock, "nl80211");
     if (info->nl80211_family_id < 0) {
-        ALOGE("Could not resolve nl80211 family id");
+        ALOGE("Could not resolve nl80211 familty id");
         ret = WIFI_ERROR_UNKNOWN;
         goto unload;
     }
@@ -1331,7 +1344,7 @@ wifi_error wifi_initialize(wifi_handle *handle)
 
     wifi_create_ctrl_socket(info);
 
-    //! Initialise the monitoring clients list
+    //! Initailise the monitoring clients list
     INITIALISE_LIST(&info->monitor_sockets);
 
     info->cldctx = cld80211_init();
@@ -1350,11 +1363,6 @@ wifi_error wifi_initialize(wifi_handle *handle)
         status = cld80211_add_mcast_group(info->cldctx, "host_logs");
         if (status) {
             ALOGE("Failed to add mcast group host_logs :%d", status);
-            goto cld80211_cleanup;
-        }
-        status = cld80211_add_mcast_group(info->cldctx, "fw_logs");
-        if (status) {
-            ALOGE("Failed to add mcast group fw_logs :%d", status);
             goto cld80211_cleanup;
         }
         status = cld80211_add_mcast_group(info->cldctx, "per_pkt_stats");
@@ -1564,7 +1572,14 @@ wifi_error wifi_initialize(wifi_handle *handle)
         info->sar_version = QCA_WLAN_VENDOR_SAR_VERSION_1;
         ret = WIFI_SUCCESS;
     }
-
+    if (info->cldctx != NULL) {
+        status = cld80211_add_mcast_group(info->cldctx, "fw_logs");
+        if (status) {
+            ALOGE("Failed to add mcast group fw_logs :%d", status);
+            goto cld80211_cleanup;
+        }
+    }
+    ALOGI("ret %d  status %d", ret, status);
 cld80211_cleanup:
     if (status != 0 || ret != WIFI_SUCCESS) {
         ret = WIFI_ERROR_UNKNOWN;
@@ -1685,6 +1700,8 @@ static void internal_cleaned_up_handler(wifi_handle handle)
     hal_info *info = getHalInfo(handle);
     wifi_cleaned_up_handler cleaned_up_handler = info->cleaned_up_handler;
     wifihal_mon_sock_t *reg, *tmp;
+
+    nan_ssi_cache_clear_all();
 
     if (info->cmd_sock != 0) {
         nl_socket_free(info->cmd_sock);
@@ -2063,7 +2080,7 @@ static int register_monitor_sock(wifi_handle handle, wifihal_ctrl_req_t *ctrl_ms
     }
     else
     {
-       //! Not attached, so can't be dettached
+       //! Not attached, so cant be dettached
        ALOGE("%s: Dettaching the unregistered socket \n", __FUNCTION__);
        return -2;
     }
@@ -2449,7 +2466,7 @@ public:
 
     virtual int handleResponse(WifiEvent& reply) {
 
-        // ALOGI("handling response in %s", __func__);
+        // ALOGI("handling reponse in %s", __func__);
 
         struct nlattr **tb = reply.attributes();
         struct nlattr *mcgrp = NULL;
@@ -3102,7 +3119,7 @@ static wifi_error wifi_get_packet_filter_capabilities(
             /* Packet filtering is not supported currently, so return version
              * and length as 0
              */
-            ALOGI("Packet filtering is not supported");
+            ALOGI("Packet filtering is not supprted");
             *version = 0;
             *max_len = 0;
             ret = WIFI_SUCCESS;
@@ -3158,11 +3175,11 @@ cleanup:
 /**
  * Copy 'len' bytes of raw data from host memory at source address 'program'
  * to APF (Android Packet Filter) working memory starting at offset 'dst_offset'.
- * The size of the program length passed to the interpreter is set to
- * 'progaram_length'
+ * The size of the program lenght passed to the interpreter is set to
+ * 'progaram_lenght'
  *
- * The implementation is allowed to translate this write into a series of smaller
- * writes,but this function is not allowed to return until all write operations
+ * The implementation is allowed to tranlate this wrtie into a series of smaller
+ * writes,but this function is not allowed to return untill all write operations
  * have been completed
  * additionally visible memory not targeted by this function must remain
  * unchanged
@@ -3322,7 +3339,7 @@ cleanup:
  * pointed to by host_dst.
  * Memory can be text, data or some combination of the two. The implementiion is
  * allowed to translate this read into a series of smaller reads, but this
- * function is not allowed to return until all the reads operations
+ * function is not allowed to return untill all the reads operations
  * into host_dst have been completed.
  *
  * @param src_offset offset in bytes of destination memory within APF working
@@ -3350,7 +3367,7 @@ static wifi_error wifi_read_packet_filter(wifi_interface_handle handle,
     if (length == 0)
         return  WIFI_ERROR_INVALID_ARGS;
 
-    /*Temporary variables to support the read complete length in chunks */
+    /*Temporary varibles to support the read complete length in chunks */
     u8 *temp_host_dst;
     u32 remainingLengthToBeRead, currentLength;
     u8 apf_locally_disabled = 0;
@@ -3585,7 +3602,7 @@ char *get_iface_mask_str(u32 mask, char *buf, size_t buflen) {
     return buf;
 
 error:
-    ALOGE("snprintf() error res=%d, write length=%ld", res, end - pos);
+    ALOGE("snprintf() error res=%d, write length=%" PRIdPTR, res, end - pos);
     return NULL;
 }
 
@@ -3726,7 +3743,7 @@ public:
             wifi_iface_combination *iface_combination;
             wifi_iface_limit *iface_limits;
             int rem, i = 1;
-            // The initial value of 'i; is '1' for all concurrency.
+            // The initial value of 'i; is '1' for all concurency.
             // '0' position is for only single iface.
 
             matrix->num_iface_combinations = 0;
@@ -4145,10 +4162,8 @@ void wifihal_event_mgmt_tx_status(wifi_handle handle, struct nlattr *cookie,
 
     if (mgmt->u.auth.auth_transaction == 1)
         nan_pairing_notify_initiator_response(handle, (u8 *)mgmt->da);
-    else if (mgmt->u.auth.auth_transaction == 2) {
-        peer->is_pairing_in_progress = false;
+    else if (mgmt->u.auth.auth_transaction == 2)
         nan_pairing_notify_responder_response(handle, (u8 *)mgmt->da);
-     }
 
     ALOGV("nl80211: Authentication frame TX status: ack=%d", !!ack);
     ret = wpa_pasn_auth_tx_status(pasn, frame, len, ack != NULL);
@@ -4189,4 +4204,254 @@ void wifihal_event_mgmt(wifi_handle handle, struct nlattr *freq, const u8 *frame
 #endif /* WPA_PASN_LIB */
 
     return;
+}
+
+
+static int ext_feature_isset(const u8 *ext_features, int ext_features_len,
+                             int ftidx)
+{
+    u8 ft_byte;
+
+    if ((int) ftidx / 8 >= ext_features_len)
+        return 0;
+
+    ft_byte = ext_features[ftidx / 8];
+    return (ft_byte & BIT(ftidx % 8)) != 0;
+}
+
+
+class GetSupportedFeatureFlag : public WifiCommand
+{
+private:
+    bool mStatus;
+    int mFeatureIndex;
+
+public:
+    GetSupportedFeatureFlag(wifi_handle handle) : WifiCommand(handle, 0)
+    {
+        mStatus = false;
+        mFeatureIndex = 0;
+    }
+
+    void setFeatureIndex(int feature) {
+        mFeatureIndex = feature;
+    }
+
+    virtual wifi_error create() {
+        int nl80211_id = genl_ctrl_resolve(mInfo->cmd_sock, "nl80211");
+
+        if (nl80211_id < 0) {
+            ALOGE("%s: Failed to resolve nl80211 family", __FUNCTION__);
+            return WIFI_ERROR_UNKNOWN;
+        }
+        wifi_error ret = mMsg.create(nl80211_id, NL80211_CMD_GET_WIPHY, NLM_F_DUMP, 0);
+        mMsg.put_flag(NL80211_ATTR_SPLIT_WIPHY_DUMP);
+
+        return ret;
+    }
+
+    virtual wifi_error requestResponse() {
+        return WifiCommand::requestResponse(mMsg);
+    }
+    virtual wifi_error set_iface_id(const char* name) {
+        unsigned ifindex = if_nametoindex(name);
+        return mMsg.set_iface_id(ifindex);
+    }
+
+    virtual int handleResponse(WifiEvent& reply) {
+        struct nlattr **tb = reply.attributes();
+
+        if (tb[NL80211_ATTR_EXT_FEATURES]) {
+            int len;
+            u8 *ext_features;
+
+            ext_features = (u8 *)nla_data(tb[NL80211_ATTR_EXT_FEATURES]);
+            len = nla_len(tb[NL80211_ATTR_EXT_FEATURES]);
+
+            if (ext_feature_isset(ext_features, len, mFeatureIndex))
+                mStatus = true;
+        }
+        return NL_SKIP;
+    }
+
+    int isFeatureFlagSupported() {
+        return mStatus;
+    }
+};
+
+
+int is_feature_supported(wifi_interface_handle iface_handle, int feature)
+{
+    wifi_error ret;
+    wifi_handle handle = getWifiHandle(iface_handle);
+    interface_info *info = getIfaceInfo(iface_handle);
+    GetSupportedFeatureFlag cmd(handle);
+
+    if (!info) {
+        ALOGE("%s: Invalid interface info", __func__);
+        return 0;
+    }
+
+    ret = cmd.create();
+    if (ret != WIFI_SUCCESS) {
+        ALOGE("%s: create command failed", __func__);
+        return 0;
+    }
+
+    ret = cmd.set_iface_id(info->name);
+    if (ret != WIFI_SUCCESS) {
+        ALOGE("%s: set iface id failed", __func__);
+        return 0;
+    }
+
+    cmd.setFeatureIndex(feature);
+
+    ret = cmd.requestResponse();
+    if (ret != WIFI_SUCCESS) {
+        ALOGE("Failed to query feature flag, ret=%d", ret);
+        return 0;
+    }
+    return cmd.isFeatureFlagSupported();
+}
+
+wifi_error wifi_enable_tx_power_limits(wifi_interface_handle iface,
+                                       bool isEnable)
+{
+    wifi_error ret;
+    struct nlattr *nlData;
+    WifiVendorCommand *vCommand = NULL;
+    wifi_handle wifiHandle;
+    hal_info *info;
+
+    wifiHandle = getWifiHandle(iface);
+    if (!wifiHandle) {
+        ALOGE("%s: wifi_handle is NULL", __FUNCTION__);
+        return WIFI_ERROR_INVALID_ARGS;
+    }
+
+    info = getHalInfo(wifiHandle);
+    if (!info) {
+        ALOGE("%s: hal_info is NULL", __FUNCTION__);
+        return WIFI_ERROR_INVALID_ARGS;
+    }
+
+    if (!check_feature(QCA_WLAN_VENDOR_FEATURE_SUPPORT_TX_POWER_LIMIT,
+                       &info->driver_supported_features)) {
+        ALOGE("%s: TX Power limit not supported by driver", __func__);
+        return WIFI_ERROR_NOT_SUPPORTED;
+    }
+
+    ret = initialize_vendor_cmd(iface, get_requestid(),
+                                QCA_NL80211_VENDOR_SUBCMD_SET_WIFI_CONFIGURATION,
+                                &vCommand);
+    if (ret != WIFI_SUCCESS) {
+        ALOGE("%s: Initialization failed", __func__);
+        return ret;
+    }
+
+    /* Add the vendor specific attributes for the NL command. */
+    nlData = vCommand->attr_start(NL80211_ATTR_VENDOR_DATA);
+    if (!nlData){
+        ret = WIFI_ERROR_UNKNOWN;
+        goto cleanup;
+    }
+
+    ALOGV("%s: Enable TX Power limit is %d", __func__, isEnable);
+    ret = vCommand->put_u8(QCA_WLAN_VENDOR_ATTR_CONFIG_TX_POWER_LIMIT_ENABLE,
+                           isEnable);
+    if (ret != WIFI_SUCCESS)
+        goto cleanup;
+
+    vCommand->attr_end(nlData);
+
+    ret = vCommand->requestResponse();
+    if (ret != WIFI_SUCCESS)
+        ALOGE("%s: requestResponse Error:%d", __func__, ret);
+
+cleanup:
+    delete vCommand;
+    return ret;
+}
+
+
+wifi_error wifi_enable_sta_channel_for_peer_network(wifi_handle handle,
+                                                    uint32_t channelCategoryEnableFlag)
+{
+    wifi_error ret;
+    struct nlattr *nlData;
+    WifiVendorCommand *vCommand = NULL;
+    wifi_interface_handle iface = NULL;
+    hal_info *info;
+    uint8_t peer_protocol_indoor_bitmap = 0;
+
+    info = getHalInfo(handle);
+    if (!info) {
+        ALOGE("%s: hal_info is NULL", __func__);
+        return WIFI_ERROR_INVALID_ARGS;
+    }
+
+    iface = wifi_get_iface_handle(handle, (char*)"wlan0");
+    if (!iface) {
+        ALOGE("%s: Failed to get primary interface handle (wlan0).", __func__);
+        return WIFI_ERROR_NOT_AVAILABLE;
+    }
+
+    if (!info->driver_supported_features.flags) {
+        ALOGE("%s: Driver features not initialized", __func__);
+        return WIFI_ERROR_NOT_AVAILABLE;
+    }
+
+    if (channelCategoryEnableFlag & 0x1) {
+        peer_protocol_indoor_bitmap |= 0x1;  // Set bit 0 for P2P
+        peer_protocol_indoor_bitmap |= 0x2;  // Set bit 1 for NAN
+    }
+
+    if (peer_protocol_indoor_bitmap &&
+        !check_feature(QCA_WLAN_VENDOR_FEATURE_SUPPORT_STA_INDOOR_CH_SCC,
+                       &info->driver_supported_features)) {
+        ALOGE("%s: STA Indoor Channel SCC is not supported by "
+              "the driver (feature flag not set).", __func__);
+        return WIFI_ERROR_NOT_SUPPORTED;
+    }
+
+    ret = initialize_vendor_cmd(iface, get_requestid(),
+                                QCA_NL80211_VENDOR_SUBCMD_SET_WIFI_CONFIGURATION,
+                                &vCommand);
+    if (ret != WIFI_SUCCESS) {
+        ALOGE("%s: Initialization of vendor command "
+              "failed with error: %d", __func__, ret);
+        return ret;
+    }
+
+    nlData = vCommand->attr_start(NL80211_ATTR_VENDOR_DATA);
+    if (!nlData) {
+        ALOGE("%s: Failed to start vendor data attribute.", __func__);
+        ret = WIFI_ERROR_UNKNOWN;
+        goto cleanup;
+    }
+
+    ALOGV("%s: Attempting to set "
+          "QCA_WLAN_VENDOR_ATTR_CONFIG_ALLOW_PEER_PROTOCOL_INDOOR_CH_STA_SCC to %u",
+          __func__, peer_protocol_indoor_bitmap);
+
+    // Add the indoor channel SCC attribute with its u8 value.
+    ret = vCommand->put_u8(QCA_WLAN_VENDOR_ATTR_CONFIG_ALLOW_PEER_PROTOCOL_INDOOR_CH_STA_SCC,
+                           peer_protocol_indoor_bitmap);
+    if (ret != WIFI_SUCCESS) {
+        ALOGE("%s: Failed to put "
+              "QCA_WLAN_VENDOR_ATTR_CONFIG_ALLOW_PEER_PROTOCOL_INDOOR_CH_STA_SCC,"
+              " error: %d", __func__, ret);
+        goto cleanup;
+    }
+
+    vCommand->attr_end(nlData);
+
+    ret = vCommand->requestResponse();
+    if (ret != WIFI_SUCCESS) {
+        ALOGE("%s: requestResponse failed with error: %d", __func__, ret);
+    }
+
+cleanup:
+    delete vCommand;
+    return ret;
 }

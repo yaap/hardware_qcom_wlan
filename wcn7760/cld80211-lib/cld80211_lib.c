@@ -420,7 +420,17 @@ int cld80211_send_recv_msg(void *cldctx, struct nl_msg *nlmsg,
 
 	while (err > 0) {    /* wait for reply */
 		int res = nl_recvmsgs(ctx->sock, cb);
-		if (res) {
+
+		if (res == -NLE_NOMEM) {
+			/* Happens once:
+			 * nl_recvmsgs blocking wait for nl message which
+			 * dropped due to NOMEM error. This ends up to
+			 * block the thread.
+			 */
+			ALOGE("%s: cld80211: nl_recvmsgs NOMEM error",
+			      getprogname());
+			err = -ENOMEM;
+		} else if (res) {
 			ALOGE("%s: cld80211: nl_recvmsgs failed: %d",
 			      getprogname(), res);
 		}
@@ -504,6 +514,8 @@ void *cld80211_init(void)
 		return NULL;
 	}
 	memset(ctx, 0, sizeof(struct cld80211_ctx));
+	ctx->exit_sockets[0] = -1;
+	ctx->exit_sockets[1] = -1;
 
 	ctx->sock = create_nl_socket(NETLINK_GENERIC);
 	if (ctx->sock == NULL) {
@@ -520,7 +532,7 @@ void *cld80211_init(void)
 
 	ctx->netlink_familyid = genl_ctrl_resolve(ctx->sock, "cld80211");
 	if (ctx->netlink_familyid < 0) {
-		ALOGE("%s: Could not resolve cld80211 netlink_family id",
+		ALOGE("%s: Could not resolve cld80211 familty id",
 		      getprogname());
 		goto cleanup;
 	}
@@ -552,11 +564,16 @@ void cld80211_deinit(void *cldctx)
 {
 	struct cld80211_ctx *ctx = (struct cld80211_ctx *) cldctx;
 
-	if (!ctx || !ctx->sock) {
-		ALOGE("%s: ctx/sock is NULL", getprogname());
+	if (!ctx) {
+		ALOGE("%s: ctx is NULL", getprogname());
 		return;
 	}
-	nl_socket_free(ctx->sock);
+
+	if (ctx->sock)
+		nl_socket_free(ctx->sock);
+	else
+		ALOGE("%s: sock is NULL", getprogname());
+
 	cleanup_exit_sockets(ctx);
 	free (ctx);
 }

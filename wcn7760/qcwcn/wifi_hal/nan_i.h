@@ -428,6 +428,10 @@ typedef enum
     NAN_MSG_ID_GET_TX_PN_REQ                = 46,
     NAN_MSG_ID_GET_TX_PN_RSP                = 47,
     NAN_MSG_ID_CONTINUOUS_RANGE_RESULT_IND  = 48,
+    NAN_MSG_ID_SUSPEND_REQ                  = 49,
+    NAN_MSG_ID_SUSPEND_RSP                  = 50,
+    NAN_MSG_ID_RESUME_REQ                   = 51,
+    NAN_MSG_ID_RESUME_RSP                   = 52,
     NAN_MSG_ID_TESTMODE_REQ                 = 1025,
     NAN_MSG_ID_TESTMODE_RSP                 = 1026
 } NanMsgId;
@@ -532,6 +536,7 @@ typedef enum
     NAN_TLV_TYPE_ENABLE_DEVICE_RANGING = 4138,
     NAN_TLV_TYPE_UNSYNC_DISCOVERY_ENABLED = 4139,
     NAN_TLV_TYPE_FOLLOWUP_MGMT_RX_ENABLED = 4140,
+    NAN_TLV_TYPE_IC_MODE_ENABLE_BAND = 4141,
 
     NAN_TLV_TYPE_CONFIG_LAST = 8191,
 
@@ -632,7 +637,7 @@ typedef enum
 #define NAN_TTL_INFINITE            0
 #define NAN_REPLY_COUNT_INFINITE    0
 
-/* NAN Configuration 5G Channel Access Bit */
+/* NAN Confguration 5G Channel Access Bit */
 #define NAN_5G_CHANNEL_ACCESS_UNSUPPORTED   0
 #define NAN_5G_CHANNEL_ACCESS_SUPPORTED     1
 
@@ -1038,19 +1043,29 @@ enum nan_attr_id {
 #define NAN_SHARED_KEY_ATTR_ID 0x24
 #define NAN_ENCRYPT_KEY_DATA   BIT(12)
 #define NAN_VENDOR_ATTR_TYPE   0xdd
+#define NAN_KEY_TYPE BIT(3)
+#define NAN_INSTALL_KEY BIT(6)
+#define NAN_KEY_ACK BIT(7)
+#define NAN_KEY_MIC BIT(8)
+#define NAN_SECURE BIT(9)
 
-#define NAN_KDE_TYPE_IGTK                 0x02
-#define NAN_KDE_TYPE_BIGTK                0x03
-#define NAN_KDE_TYPE_IGTK_LIFETIME        0x06
-#define NAN_KDE_TYPE_BIGTK_LIFETIME       0x07
+#define NAN_KDE_TYPE_IGTK                 0x09
+#define NAN_KDE_TYPE_BIGTK                0x0E
 #define NAN_KDE_TYPE_NIK                  0x24
-#define NAN_KDE_TYPE_NIK_LIFETIME         0x25
+#define NAN_KDE_TYPE_KEY_LIFETIME         0x25
 
 #define NAN_IGTK_KEY_IDX                   4
 #define NAN_BIGTK_KEY_IDX                  6
 
 #define NAN_PN_REQ_BITMAP_IGTK             BIT(0)
 #define NAN_PN_REQ_BITMAP_BIGTK            BIT(1)
+
+#define NAN_KEY_TYPE_BITMAP_GTK            BIT(0)
+#define NAN_KEY_TYPE_BITMAP_IGTK           BIT(1)
+#define NAN_KEY_TYPE_BITMAP_BIGTK          BIT(2)
+#define NAN_KEY_TYPE_BITMAP_NIK            BIT(3)
+#define NAN_KEY_TYPE_BITMAP_NDTK           BIT(4)
+#define NAN_KEY_TYPE_BITMAP_NMTK           BIT(5)
 
 /* sub attribute iteration helpers */
 #define for_each_nan_subattr(_subattr, _data, _datalen)                    \
@@ -1550,8 +1565,18 @@ typedef struct PACKED
     u32 supportsPeriodicRanging:1;
     u32 maxSupportedBandWidth:16;
     u32 numRxChainsSupported:4;
-    u32 reserved:9;
+    u32 nan_suspension_supported:1;
+    u32 nan_instant_mode_supported:1;
+    u32 reserved:7;
 } NanCapabilitiesRspMsg, *pNanCapabilitiesRspMsg;
+
+/* SSI cache helpers */
+void nan_ssi_cache_store(u16 subscribe_id, transaction_id trans_id,
+                         const u8 *ssi, u16 ssi_len);
+u16 nan_ssi_cache_get(u16 subscribe_id, u8 *buf, u16 buf_len);
+void nan_ssi_cache_clear(u16 subscribe_id);
+void nan_ssi_cache_clear_by_trans(transaction_id trans_id);
+void nan_ssi_cache_clear_all(void);
 
 /* NAN Self Transmit Followup */
 typedef struct PACKED
@@ -1753,6 +1778,21 @@ typedef struct PACKED
     u8  key_rsc[NAN_MAX_GROUP_KEY_RSC_LEN];
 } NanTxPnRspMsg, *pNanTxPnRspMsg;
 
+/* NAN Suspend/Resume Req */
+typedef struct PACKED
+{
+    NanMsgHeader fwHeader;
+} NanSuspendResumeReqMsg, *pNanSuspendResumeReqMsg;
+
+/* NAN Suspend/Resume Rsp */
+typedef struct PACKED
+{
+    NanMsgHeader fwHeader;
+    /* status of the request */
+    u16 status;
+    u16 reserved;
+} NanSuspendResumeRspMsg, *pNanSuspendResumeRspMsg;
+
 typedef struct PACKED
 {
     NanMsgHeader fwHeader;
@@ -1796,6 +1836,10 @@ typedef enum {
     NAN_I_STATUS_TX_FAIL = 24,
     NAN_I_STATUS_NAN_ALREADY_ENABLED = 25,
     NAN_I_STATUS_FOLLOWUP_QUEUE_FULL = 26,
+    NAN_I_STATUS_INVALID_5G_CHANNEL = 27,
+    NAN_I_STATUS_POLICY_MANAGER_NOT_SINGLE_MAC_MODE = 28,
+    NAN_I_STATUS_VDEV_NOT_CREATED = 29,
+    NAN_I_STATUS_IC_MODE_FAIL = 30,
     /* 27-4095 Reserved */
     /* NAN Configuration Response codes */
     NAN_I_STATUS_INVALID_RSSI_CLOSE_VALUE = 4096,
@@ -1987,9 +2031,6 @@ struct PACKED nikKDE {
     u8 nik_data[0];
 };
 
-struct PACKED nikLifetime {
-    u32 lifetime;
-};
 
 struct PACKED igtkKDE {
         u8 keyid[2];
@@ -2004,12 +2045,9 @@ struct PACKED bigtkKDE {
         u8 bigtk[0];
 };
 
-struct PACKED igtkLifetime {
-       u32 lifetime;
-};
-
-struct PACKED bigtkLifetime {
-       u32 lifetime;
+struct PACKED nanKeyLifetimeKDE {
+    u16 key_type_bitmap;
+    u32 lifetime;
 };
 
 typedef struct {
@@ -2129,6 +2167,8 @@ struct nan_pairing_peer_info {
     /* capability info in CSIA attribute */
     u8 csia_cap_info;
     struct pasn_auth_frame *frame;
+    /* dialog token in bootstrapping request/response */
+    u8 dialog_token;
 };
 
 struct wpa_secure_nan {
@@ -2174,6 +2214,10 @@ struct wpa_secure_nan {
     struct nan_pairing_peer_info* pending_peer;
     /* device group keys capability info*/
     u8 csia_cap_info;
+    /* dialog token in bootstrapping request */
+    u8 dialog_token;
+    /* instance is in publisher role */
+    bool is_publish;
 };
 
 /***************************************************
@@ -2281,9 +2325,11 @@ const u8 *nan_attr_from_nan_ie(const u8 *nan_ie, enum nan_attr_id attr);
 const u8 *nan_get_attr_from_ies(const u8 *ies, size_t ies_len,
                                 enum nan_attr_id attr);
 void nan_pairing_add_setup_ies(struct wpa_secure_nan *secure_nan,
-                               struct pasn_data *pasn, int peer_role);
+                               struct pasn_data *pasn, int peer_role,
+                               u32 cipher);
 void nan_pairing_add_verification_ies(struct wpa_secure_nan *secure_nan,
-                                      struct pasn_data *pasn, int peer_role);
+                                      struct pasn_data *pasn, int peer_role,
+                                      u32 cipher);
 int nan_pasn_kdk_to_ndp_pmk(const u8 *kdk, size_t kdk_len, const u8 *spa,
                             const u8 *bssid, u8 *ndp_pmk, u32 *ndp_pmk_len);
 int nan_pasn_kdk_to_opportunistic_npk(const u8 *kdk, size_t kdk_len,
@@ -2339,6 +2385,7 @@ int nan_pairing_prepare_skda_data(wifi_interface_handle iface);
 wifi_error nan_group_key_pn_request(transaction_id id,
                                     wifi_interface_handle iface,
                                     u32 key_index);
+u16 get_matching_bootstrap_method(u16 method);
 
 #ifdef __cplusplus
 }

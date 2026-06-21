@@ -73,6 +73,10 @@ wifi_error wifi_set_bssid_blacklist(wifi_request_id id,
     wifi_handle wifiHandle = getWifiHandle(iface);
     hal_info *info = getHalInfo(wifiHandle);
 
+    if (!info) {
+        ALOGE("%s: hal_info is NULL", __FUNCTION__);
+        return WIFI_ERROR_INVALID_ARGS;
+    }
     if (!(info->supported_feature_set & WIFI_FEATURE_CONTROL_ROAMING)) {
         ALOGE("%s: Roaming is not supported by driver",
             __FUNCTION__);
@@ -219,7 +223,7 @@ wifi_error wifi_set_ssid_white_list(wifi_request_id id, wifi_interface_handle if
         ret = roamCommand->put_bytes(QCA_WLAN_VENDOR_ATTR_ROAMING_PARAM_WHITE_LIST_SSID,
                                      ssid, (ssid_list[i].length + 1));
         if (ret != WIFI_SUCCESS) {
-            ALOGE("%s: Failed to add ssid attribute, Error: %d", __FUNCTION__, ret);
+            ALOGE("%s: Failed to add ssid atribute, Error: %d", __FUNCTION__, ret);
             goto cleanup;
         }
 
@@ -278,6 +282,10 @@ wifi_error wifi_configure_roaming(wifi_interface_handle iface, wifi_roaming_conf
     wifi_handle wifiHandle = getWifiHandle(iface);
     hal_info *info = getHalInfo(wifiHandle);
 
+    if (!info) {
+        ALOGE("%s: hal_info is NULL", __FUNCTION__);
+        return WIFI_ERROR_INVALID_ARGS;
+    }
     if (!roaming_config) {
         ALOGE("%s: Invalid Buffer provided. Exit", __FUNCTION__);
         return WIFI_ERROR_INVALID_ARGS;
@@ -403,7 +411,7 @@ wifi_error wifi_enable_firmware_roaming(wifi_interface_handle iface, fw_roaming_
 
     ret = roamCommand->put_u32(QCA_WLAN_VENDOR_ATTR_ROAMING_POLICY, policy);
     if (ret != WIFI_SUCCESS) {
-        ALOGE("%s: Failed to add roaming policy attribute, Error: %d", __FUNCTION__, ret);
+        ALOGE("%s: Failed to add roaming policy atribute, Error: %d", __FUNCTION__, ret);
         goto cleanup;
     }
 

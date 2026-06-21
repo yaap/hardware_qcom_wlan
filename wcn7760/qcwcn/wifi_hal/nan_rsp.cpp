@@ -82,6 +82,8 @@ int NanCommand::isNanResponse()
     case NAN_MSG_ID_GROUP_KEY_INSTALL_RSP:
     case NAN_MSG_ID_GET_TX_PN_RSP:
     case NAN_MSG_ID_TESTMODE_RSP:
+    case NAN_MSG_ID_SUSPEND_RSP:
+    case NAN_MSG_ID_RESUME_RSP:
         return 1;
     default:
         return 0;
@@ -336,6 +338,8 @@ struct errorCode errorCodeTranslation[] = {
      "NAN is Already enabled"},
     {NAN_STATUS_FOLLOWUP_QUEUE_FULL, NAN_I_STATUS_FOLLOWUP_QUEUE_FULL,
      "Follow-up queue full"},
+    {NAN_STATUS_INTERNAL_FAILURE, NAN_I_STATUS_IC_MODE_FAIL,
+     "Instant Mode failed"},
 
     {NAN_STATUS_UNSUPPORTED_CONCURRENCY_NAN_DISABLED, NDP_I_UNSUPPORTED_CONCURRENCY,
      "Unsupported Concurrency"},
@@ -515,6 +519,8 @@ int NanCommand::getNanResponse(transaction_id *id, NanResponseMsg *pRsp)
             pRsp->response_type = NAN_RESPONSE_PUBLISH_CANCEL;
             pRsp->body.publish_response.publish_id = \
                 pFwRsp->fwHeader.handle;
+            if (info && info->secure_nan)
+                info->secure_nan->is_publish = false;
             break;
         }
         case NAN_MSG_ID_PUBLISH_SERVICE_RSP:
@@ -526,8 +532,10 @@ int NanCommand::getNanResponse(transaction_id *id, NanResponseMsg *pRsp)
             pRsp->response_type = NAN_RESPONSE_PUBLISH;
             pRsp->body.publish_response.publish_id = \
                 pFwRsp->fwHeader.handle;
-            if (info && info->secure_nan)
+            if (info && info->secure_nan) {
                 info->secure_nan->pub_sub_id = pFwRsp->fwHeader.handle;
+                info->secure_nan->is_publish = true;
+            }
             break;
         }
         case NAN_MSG_ID_SUBSCRIBE_SERVICE_RSP:
@@ -539,6 +547,12 @@ int NanCommand::getNanResponse(transaction_id *id, NanResponseMsg *pRsp)
             pRsp->response_type = NAN_RESPONSE_SUBSCRIBE;
             pRsp->body.subscribe_response.subscribe_id = \
                 pFwRsp->fwHeader.handle;
+            if (pFwRsp->status == NAN_STATUS_SUCCESS) {
+                nan_ssi_cache_store((u16)pFwRsp->fwHeader.handle,
+                                    *id, NULL, 0);
+            } else {
+                nan_ssi_cache_clear_by_trans(*id);
+            }
             if (info && info->secure_nan)
                 info->secure_nan->pub_sub_id = pFwRsp->fwHeader.handle;
         }
@@ -693,7 +707,7 @@ int NanCommand::getNanResponse(transaction_id *id, NanResponseMsg *pRsp)
                 mNanCommandInstance->reallocSvcParams(NAN_ROLE_SUBSCRIBER);
             }
             pRsp->body.nan_capabilities.is_pairing_supported = \
-                       pFwRsp->nan_pairing_supported;
+                       info->secure_nan && pFwRsp->nan_pairing_supported;
             mNanCommandInstance->mNanFollowupRxSupport = \
                        pFwRsp->nan_followup_rx_forward_supported;
             pRsp->body.nan_capabilities.is_periodic_ranging_supported = \
@@ -702,11 +716,12 @@ int NanCommand::getNanResponse(transaction_id *id, NanResponseMsg *pRsp)
             ALOGI("Nan Capabilities: Max concurrent clusters: %d, Max publishers: %d,\n"
                   "Max subscribers: %d, Max servicename len: %d, Max match filter len %d,\n"
                   "Max total matchfilter len: %d, Max ssi len: %d, Max vsa data len: %d,\n"
-                  "Max mesh data len: %d, Max NDI ifaces %d, Max NDP sessions %d,\n"
+                  "Max mesh data len: %d, Max NDI ifaces %d, Max NDP sesssions %d,\n"
                   "Max APP info len: %d, Max queued transmit followup msgs: %d,\n"
                   "NDP supported bands: %d, cipher suites: %d, Max scid len %d,\n"
                   "NDP security supported: %s, Max SDEA SSI len: %d, Max subscribe addr: %d,\n"
-                  "Pairing supported: %s, FollowupRxsupport: %s",
+                  "Pairing supported: %s, Periodic Ranging Supported: %s,\n"
+                  "FollowupRxsupport: %s",
                   pRsp->body.nan_capabilities.max_concurrent_nan_clusters,
                   pRsp->body.nan_capabilities.max_publishes,
                   pRsp->body.nan_capabilities.max_subscribes,
@@ -727,6 +742,7 @@ int NanCommand::getNanResponse(transaction_id *id, NanResponseMsg *pRsp)
                   pRsp->body.nan_capabilities.max_sdea_service_specific_info_len,
                   pRsp->body.nan_capabilities.max_subscribe_address,
                   pRsp->body.nan_capabilities.is_pairing_supported ? "yes" : "no",
+                  pRsp->body.nan_capabilities.is_periodic_ranging_supported ? "yes" : "no",
                   pFwRsp->nan_followup_rx_forward_supported ? "yes" : "no");
 
             if (capab_len <= offsetof(NanCapabilitiesRspMsg, nan_group_mfp_cap)
@@ -741,13 +757,20 @@ int NanCommand::getNanResponse(transaction_id *id, NanResponseMsg *pRsp)
                        get_wifi_rtt_bw(pFwRsp->maxSupportedBandWidth);
             pRsp->body.nan_capabilities.num_rx_chains_supported = \
                        pFwRsp->numRxChainsSupported;
+            pRsp->body.nan_capabilities.is_instant_mode_supported = \
+                       pFwRsp->nan_instant_mode_supported;
+            pRsp->body.nan_capabilities.is_suspension_supported = \
+                       pFwRsp->nan_suspension_supported;
 
             ALOGI("Nan Capabilities: 6g supported: %s, HE supported: %s\n"
-                  "supported bw: %d, num_rx_chains_supported: %d",
+                  "supported bw: %d, num_rx_chains_supported: %d\n"
+                  "Instant mode supported: %s suspension supported: %s",
                   pRsp->body.nan_capabilities.is_6g_supported ? "yes" : "no",
                   pRsp->body.nan_capabilities.is_he_supported ? "yes" : "no",
                   pRsp->body.nan_capabilities.supported_bw,
-                  pRsp->body.nan_capabilities.num_rx_chains_supported);
+                  pRsp->body.nan_capabilities.num_rx_chains_supported,
+                  pRsp->body.nan_capabilities.is_instant_mode_supported ? "yes" : "no",
+                  pRsp->body.nan_capabilities.is_suspension_supported ? "yes" : "no");
 
             break;
         }
@@ -762,6 +785,24 @@ int NanCommand::getNanResponse(transaction_id *id, NanResponseMsg *pRsp)
             /* return -1 for internal message */
             return -1;
         }
+        case NAN_MSG_ID_SUSPEND_RSP:
+        {
+            pNanSuspendResumeRspMsg pFwRsp = \
+                (pNanSuspendResumeRspMsg)mNanVendorEvent;
+            *id = (transaction_id)pFwRsp->fwHeader.transactionId;
+            NanErrorTranslation((NanInternalStatusType)pFwRsp->status, 0, pRsp, false);
+            pRsp->response_type = NAN_SUSPEND_REQUEST_RESPONSE;
+            break;
+        }
+        case NAN_MSG_ID_RESUME_RSP:
+        {
+            pNanSuspendResumeRspMsg pFwRsp = \
+                (pNanSuspendResumeRspMsg)mNanVendorEvent;
+            *id = (transaction_id)pFwRsp->fwHeader.transactionId;
+            NanErrorTranslation((NanInternalStatusType)pFwRsp->status, 0, pRsp, false);
+            pRsp->response_type = NAN_RESUME_REQUEST_RESPONSE;
+            break;
+         }
         default:
             return  -1;
     }
@@ -838,6 +879,23 @@ int NanCommand::handleNanResponse()
 
         handleNanBootstrappingConfirm(&bootstrapConfirmInd);
     }
+
+    if ((rsp_data.response_type == NAN_SUSPEND_REQUEST_RESPONSE ||
+         rsp_data.response_type == NAN_RESUME_REQUEST_RESPONSE) &&
+        rsp_data.status == NAN_STATUS_SUCCESS) {
+
+        NanSuspensionModeChangeInd suspensionModeChangeInd;
+        memset(&suspensionModeChangeInd, 0, sizeof(NanSuspensionModeChangeInd));
+
+        if (rsp_data.response_type == NAN_SUSPEND_REQUEST_RESPONSE)
+            suspensionModeChangeInd.is_suspended = true;
+        else
+            suspensionModeChangeInd.is_suspended = false;
+
+        if (mHandler.EventSuspensionModeChange)
+            (*mHandler.EventSuspensionModeChange)(&suspensionModeChangeInd);
+    }
+
 
     return ret;
 }
@@ -1146,4 +1204,11 @@ int NanCommand::handleNdpResponse(NanResponseType ndpCmdType,
         (*mHandler.NotifyResponse)(id, &rsp_data);
     }
     return WIFI_SUCCESS;
+}
+
+int NanCommand::sendNanResponse(transaction_id id, NanResponseMsg *rsp_data)
+{
+    if (mHandler.NotifyResponse)
+        (*mHandler.NotifyResponse)(id, rsp_data);
+    return 0;
 }
